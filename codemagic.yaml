@@ -1,7 +1,12 @@
-# Workflow de Codemagic que reutiliza tal cual el script de
+# Workflow de Codemagic que reutiliza el script de
 # .github/workflows/ntv.yml (Angel NTV 31063 Tres Tamanos),
 # extrayendo sus bloques "run: |" en tiempo de compilacion.
-# Asi no hay dos copias del script que mantener.
+# Correccion necesaria (diagnosticada 2026-12-30): la API NTV de
+# api.nlt.to devuelve vacio con nombres de libro en ingles
+# (John.3.16) y texto con nombres en espanol (Juan.3.16), asi que
+# al extraer se sustituyen las referencias de prueba y se usa el
+# nombre en espanol (parts[1]) tambien para la consulta NTV.
+# ntv.yml no se modifica; la version sigue siendo NTV.
 # Sin disparadores automaticos: se lanza a mano desde Codemagic.
 workflows:
   angel-ios:
@@ -9,8 +14,6 @@ workflows:
     max_build_duration: 20
     environment:
       vars:
-        # Equivalente a la variable que el script espera de GitHub Actions.
-        # GITHUB_WORKSPACE se fija en el script con $PWD (raiz del repo).
         RUNNER_TEMP: /tmp/codemagic-runner-temp
     scripts:
       - name: Preparar y compilar el widget NTV (script de ntv.yml)
@@ -33,7 +36,17 @@ workflows:
                   salida.append('\n'.join(bloque))
               else:
                   i += 1
-          open('/tmp/compilar_widget.sh', 'w', encoding='utf-8').write('set -e\n' + '\n'.join(salida) + '\n')
+          texto = '\n'.join(salida)
+          correcciones = [
+              ('"John.3.16", "Psalms.23.1", "2 Corinthians.5.17"', '"Juan.3.16", "Salmos.23.1", "2 Corintios.5.17"'),
+              ('Chapter(api: "\\(parts[0])', 'Chapter(api: "\\(parts[1])'),
+          ]
+          for antes, despues in correcciones:
+              if antes not in texto:
+                  raise SystemExit('Correccion NTV no encontrada: ' + antes)
+              texto = texto.replace(antes, despues)
+              print('Correccion NTV aplicada:', despues)
+          open('/tmp/compilar_widget.sh', 'w', encoding='utf-8').write('set -e\n' + texto + '\n')
           print('Bloques run extraidos de ntv.yml:', len(salida))
           PYEOF
           bash /tmp/compilar_widget.sh
