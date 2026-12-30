@@ -1,0 +1,778 @@
+name: Ángel NTV 31063 - Tres formatos
+on:
+  push:
+    paths:
+      - '.github/workflows/ntv.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  compilar:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Preparar el widget sin datos personales
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p Lecturas.xcodeproj
+          cat > Lecturas.swift <<'END0'
+          import AppIntents
+          import UIKit
+          import Foundation
+          import SwiftUI
+          import WidgetKit
+
+          struct Reading: Decodable, Sendable {
+              let day, title, text, url: String
+          }
+
+          struct VerseIndex {
+              struct Chapter {
+                  let api: String
+                  let label: String
+                  let start: Int
+                  let verses: [Int]
+              }
+              let chapters: [Chapter]
+              let count: Int
+              init(_ source: String) {
+                  var list = [Chapter]()
+                  var total = 0
+                  for line in source.split(separator: "\n") {
+                      let parts = line.split(separator: "|")
+                      guard parts.count == 3 else { continue }
+                      for (offset, spec) in parts[2].split(separator: " ").enumerated() {
+                          let numbers = spec.split(separator: ",").compactMap { Int($0) }
+                          guard let last = numbers.first, last > 0 else { continue }
+                          let verses = (1...last).filter { !numbers.dropFirst().contains($0) }
+                          list.append(Chapter(api: "\(parts[0]).\(offset+1).", label: "\(parts[1]) \(offset+1):", start: total, verses: verses))
+                          total += verses.count
+                      }
+                  }
+                  chapters = list
+                  count = total
+              }
+              var indices: Range<Int> { 0..<count }
+              subscript(_ i: Int) -> Reading {
+                  guard let ch = chapters.last(where: { $0.start <= i }) else {
+                      return Reading(day:"",title:"Ángel NTV",text:"Índice no disponible",url:"")
+                  }
+                  let v = String(ch.verses[i - ch.start])
+                  return Reading(day:"", title:ch.label+v+" (NTV)", text:"Nueva Traducción Viviente", url:ch.api+v)
+              }
+          }
+          enum Book {
+              static let items = VerseIndex("""
+          Genesis|Génesis|31 25 24 26 32 22 24 22 29 32 32 20 18 24 21 16 27 33 38 18 34 24 20 67 34 35 46 22 35 43 55 32 20 31 29 43 36 30 23 23 57 38 34 34 28 34 31 22 33 26
+          Exodus|Éxodo|22 25 22 31 23 30 25 32 35 29 10 51 22 31 27 36 16 27 25 26 36 31 33 18 40 37 21 43 46 38 18 35 23 35 35 38 29 31 43 38
+          Leviticus|Levítico|17 16 17 35 19 30 38 36 24 20 47 8 59 57 33 34 16 30 37 27 24 33 44 23 55 46 34
+          Numbers|Números|54,21,22,24,26,28,30,32,34,36,38,40,42 34,4,6,8,11,13,15,19,21,23,26,28,30 51 49 31 27 89 26 23 36 35 16 33 45 41 50 13 32 22 29 35 41 30 25 18 65 23 31 40 16 54 42 56 29 34 13
+          Deuteronomy|Deuteronomio|46 37 29 49 33 25 26 20 29 22 32 32 18 29 23 22 20 22 21 20 23 30 25 22 19 19 26 68 29 20 30 52 29 12
+          Joshua|Josué|18 24 17 24 15 27 26 35 27 43 23 24 33 15 63 10 18 28 51 9 45 34 16 33
+          Judges|Jueces|36 23 31 24 31 40 25 35 57 18 40 15 25 20 20 31 13 31 30 48 25
+          Ruth|Rut|22 23 18 22
+          1Samuel|1 Samuel|28 36 21 22 12 21 17 22 27 27 15 25 23 52 35 23 58 30 24 42 15 23 29 22 44 25 12 25 11 31 13
+          2Samuel|2 Samuel|27 32 39 12 25 23 29 18 13 19 27 31 39 33 37 23 29 33 43 26 22 51 39 25
+          1Kings|1 Reyes|53 46 28 34 18 38 51 66 28 29 43 33 34 31 34 34 24 46 21 43 29 53
+          2Kings|2 Reyes|18 25 27 44 27 33 20 29 37 36 21 21 25 29 38 20 41 37 37 21 26 20 37 20 30
+          1Chronicles|1 Crónicas|54 55 24 43 26 81 40 40 44 14 47 40 14 17 29 43 27 17 19 8 30 19 32 31 31 32 34 21 30
+          2Chronicles|2 Crónicas|17 18 17 22 14 42 22 18 31 19 23 16 22 15 19 14 19 34 11 37 20 12 21 27 28 23 9 27 36 27 21 33 25 33 27 23
+          Ezra|Esdras|11 70 13 24 17 22 28 36 15 44
+          Nehemiah|Nehemías|11 20 32 23 19 19 73 18 38 39 36 47 31
+          Esther|Ester|22 23 15 17 14 14 10 17 32 3
+          Job|Job|22 13 26 21 27 30 21 22 35 22 20 25 28 22 35 22 16 21 29 29 34 30 17 25 6 14 23 28 25 31 40 22 33 37 16 33 24 41 30 24 34 17
+          Psalms|Salmos|6 12 8 8 12 10 17 9 20 18 7 8 6 7 5 11 15 50 14 9 13 31 6 10 22 12 14 9 11 12 24 11 22 22 28 12 40 22 13 17 13 11 5 26 17 11 9 14 20 23 19 9 6 7 23 13 11 11 17 12 8 12 11 10 13 20 7 35 36 5 24 20 28 23 10 12 20 72 13 19 16 8 18 12 13 17 7 18 52 17 16 15 5 23 11 13 12 9 9 5 8 28 22 35 45 48 43 13 31 7 10 10 9 8 18 19 2 29 176 7 8 9 4 8 5 6 5 6 8 8 3 18 3 3 21 26 9 8 24 13 10 7 12 15 21 10 20 14 9 6
+          Proverbs|Proverbios|33 22 35 27 23 35 27 36 18 32 31 28 25 35 33 33 28 24 29 30 31 29 35 34 28 28 27 28 27 33 31
+          Ecclesiastes|Eclesiastés|18 26 22 16 20 12 29 17 18 20 10 14
+          Song|Cantares|17 17 11 16 16 13 13 14
+          Isaiah|Isaías|31 22 26 6 30 13 25 22 21 34 16 6 22 32 9 14 14 7 25 6 17 25 18 23 12 21 13 29 24 33 9 20 24 17 10 22 38 22 8 31 29 25 28 28 25 13 15 22 26 11 23 15 12 17 13 12 21 14 21 22 11 12 19 12 25 24
+          Jeremiah|Jeremías|19 37 25 31 31 30 34 22 26 25 23 17 27 22 21 21 27 23 15 18 14 30 40 10 38 24 22 17 32 24 40 44 26 22 19 32 21 28 18 16 18 22 13 30 5 28 7 47 39 46 64 34
+          Lamentations|Lamentaciones|22 22 66 22 22
+          Ezekiel|Ezequiel|28 10 27 17 17 14 27 18 11 22 25 28 23 23 8 63 24 32 14 49 32 31 49 27 17 21 36 26 21 26 18 32 33 31 15 38 28 23 29 49 26 20 27 31 25 24 23 35
+          Daniel|Daniel|21 49 30 37 31 28 28 27 27 21 45 13
+          Hosea|Oseas|11 23 5 19 15 11 16 14 17 15 12 14 16 9
+          Joel|Joel|20 32 21
+          Amos|Amós|15 16 15 13 27 14 17 14 15
+          Obadiah|Abdías|21,1
+          Jonah|Jonás|17 10 10 11
+          Micah|Miqueas|16 13 12 13 15 16 20
+          Nahum|Nahúm|15 13 19
+          Habakkuk|Habacuc|17 20 19
+          Zephaniah|Sofonías|18 15 20
+          Haggai|Hageo|15 23
+          Zechariah|Zacarías|21 13 10 14 11 15 14 23 17 12 17 14 9 21
+          Malachi|Malaquías|14 17 18 6
+          Matthew|Mateo|25 23 17 25 48 34 29 34 38 42 30 50 58 36 39 28 27,21 35,11 30 34 46 46 39,14 51 46 75 66 20
+          Mark|Marcos|45 28 35 41 43 56 37,16 38 50,44,46 52 33,26 44 37 72 47,28 20
+          Luke|Lucas|80 52 38 44 39 49 50 56 62 42 54 59 35 35 32 31 37,36 43 48 47 38 71 56,17 53
+          John|Juan|51 25 36 54 47,4 71 53 59 41 42 57 50 38 31 27 33 26 40 42 31 25
+          Acts|Hechos|26 47 26 37 42 15 60 40,37 43 48 30 25 52 28 41,34 40 34 28 41 38 40 30 35 27,7 27 32 44 31,29
+          Romans|Romanos|32 29 31 25 21 23 25 39 33 21 36 21 14 23 33 27,24
+          1Corinthians|1 Corintios|31 16 23 21 13 20 40 13 27 33 34 31 13 40 58 24
+          2Corinthians|2 Corintios|24 17 18 18 21 18 16 24 15 18 33 21 14
+          Galatians|Gálatas|24 21 29 31 26 18
+          Ephesians|Efesios|23 22 21 32 33 24
+          Philippians|Filipenses|30 30 21 23
+          Colossians|Colosenses|29 23 25 18
+          1Thessalonians|1 Tesalonicenses|10 20 13 18 28
+          2Thessalonians|2 Tesalonicenses|12 17 18
+          1Timothy|1 Timoteo|20 15 16 16 25 21
+          2Timothy|2 Timoteo|18 26 17 22
+          Titus|Tito|16 15 15
+          Philemon|Filemón|25
+          Hebrews|Hebreos|14 18 19 16 14 20 28 13 28 39 40 29 25
+          James|Santiago|27 26 18 17 20
+          1Peter|1 Pedro|25 25 22 19 14
+          2Peter|2 Pedro|21 22 18
+          1John|1 Juan|10 29 24 21 21
+          2John|2 Juan|13
+          3John|3 Juan|15
+          Jude|Judas|25
+          Revelation|Apocalipsis|20 29 22 11 14 17 17 13 21 11 19 18 18 20 8 21 18 24 21 15 27 21
+          """)
+              static var calendar: Calendar {
+                  var c = Calendar(identifier: .gregorian)
+                  c.timeZone = .autoupdatingCurrent
+                  return c
+              }
+              static func position(_ now: Date) -> (Int, Int) {
+                  let c = calendar
+                  let origin = c.date(from: DateComponents(year:2024,month:1,day:1))!
+                  let days = c.dateComponents([.day],from:origin,to:c.startOfDay(for:now)).day ?? 0
+                  let today = ((days * 7919 + 28107) % items.count + items.count) % items.count
+                  let start = Int(c.startOfDay(for: now).timeIntervalSince1970)
+                  let saved = UserDefaults.standard.dictionary(forKey: "ntvAllPosition") as? [String:Int]
+                  let index = saved?["day"] == start ? saved?["index"] ?? today : today
+                  return (today, items.indices.contains(index) ? index : today)
+              }
+              static func move(_ step: Int) {
+                  let now = Date()
+                  let (today, index) = position(now)
+                  let newIndex = step == 0 ? today : (index + step + items.count) % items.count
+                  let day = Int(calendar.startOfDay(for: now).timeIntervalSince1970)
+                  UserDefaults.standard.set(["day": day, "index": newIndex], forKey: "ntvAllPosition")
+              }
+          }
+
+          struct Navigate: AppIntent {
+              static var title: LocalizedStringResource = "Cambiar lectura"
+              static var isDiscoverable: Bool { false }
+              static var openAppWhenRun: Bool { false }
+              @Parameter(title: "Paso") var step: Int
+              init() { self.step = 0 }
+              init(_ value: Int) { self.step = value }
+              func perform() async throws -> some IntentResult {
+                  let defaults = UserDefaults.standard
+                  if step >= 10000 {
+                      let code = step / 10000
+                      let now = Date()
+                      let key = "page-ntv-" + String(code)
+                      defaults.set(["index": Book.position(now).1, "part": step % 10000, "date": Int(Book.calendar.startOfDay(for:now).timeIntervalSince1970)], forKey:key)
+                  } else {
+                      for id in 1...3 { defaults.removeObject(forKey:"page-ntv-" + String(id)) }
+                      Book.move(step)
+                  }
+                  WidgetCenter.shared.reloadTimelines(ofKind: "LecturasNTV")
+                  return .result()
+              }
+          }
+
+          struct Page: TimelineEntry {
+              let date: Date
+              let reading: Reading
+              var part: Int = 0
+          }
+          actor CurrentReading {
+              static let shared = CurrentReading()
+              private var last: (String,String,Date)?
+              private var pending: [String:Task<String?,Never>] = [:]
+              func get(_ ref:String) async -> String? {
+                  if let (url,value,time) = last, url == ref, Date().timeIntervalSince(time) < 900 { return value }
+                  if let running = pending[ref] { return await running.value }
+                  let task = Task { await Online.load(ref) }
+                  pending[ref] = task
+                  let value = await task.value
+                  pending[ref] = nil
+                  if let value = value { last = (ref,value,Date()) }
+                  return value
+              }
+          }
+          struct Provider: TimelineProvider {
+              func placeholder(in context: Context) -> Page { Page(date: Date(), reading: Book.items[0]) }
+              func page(_ now: Date) -> Page { Page(date: now, reading: Book.items[Book.position(now).1]) }
+              func getSnapshot(in context: Context, completion: @escaping (Page) -> Void) { completion(page(Date())) }
+              func getTimeline(in context: Context, completion: @escaping (Timeline<Page>) -> Void) {
+                  let now=Date()
+                  let index = Book.position(now).1
+                  let r = Book.items[index]
+                  let code = context.family == .systemSmall ? 1 : (context.family == .systemLarge ? 3 : 2)
+                  let saved = UserDefaults.standard.dictionary(forKey:"page-ntv-" + String(code)) as? [String:Int]
+                  let day = Int(Book.calendar.startOfDay(for:now).timeIntervalSince1970)
+                  let pos = saved?["index"] == index && saved?["date"] == day ? (saved?["part"] ?? 0) : 0
+                  let next=Book.calendar.dateInterval(of:.day,for:now)?.end ?? now.addingTimeInterval(3600)
+                  Task {
+                      let t = await CurrentReading.shared.get(r.url)
+                      let current=Reading(day:"",title:r.title,text:t ?? "No se pudo cargar la NTV. Toca la referencia para volver a hoy.",url:r.url)
+                      let refresh=t == nil ? min(next, now.addingTimeInterval(1800)) : next
+                      completion(Timeline(entries:[Page(date:now,reading:current,part:t == nil ? 0 : pos)],policy:.after(refresh)))
+                  }
+              }
+          }
+
+          struct PageLayout {
+              let font: UIFont
+              let pages: [String]
+              let width: CGFloat
+              static func type(_ size: CGFloat) -> UIFont {
+                  let regular = UIFont.systemFont(ofSize: size, weight: .medium)
+                  return UIFont(descriptor: regular.fontDescriptor.withDesign(.serif) ?? regular.fontDescriptor, size: size)
+              }
+              static func fits(_ text:String, _ font:UIFont, _ w:CGFloat, _ h:CGFloat) -> Bool {
+                  let box = (text as NSString).boundingRect(with: CGSize(width: max(1,w-4), height: CGFloat.greatestFiniteMagnitude),
+                       options: [.usesLineFragmentOrigin,.usesFontLeading], attributes: [.font: font], context:nil)
+                  return ceil(box.height) + 3 <= h && ceil(box.width) <= w
+              }
+              init(text:String, w:CGFloat, h:CGFloat, small:Bool, large:Bool) {
+                  width = w
+                  let minPt = small ? 13 : (large ? 17 : 15)
+                  var size = small ? 16 : (large ? 24 : 20)
+                  while size > minPt && !Self.fits(text,Self.type(CGFloat(size)),w,h) { size -= 1 }
+                  let face = Self.type(CGFloat(size))
+                  font = face
+                  var output = [String]()
+                  var line = ""
+                  for word in text.split(whereSeparator: { $0.isWhitespace }) {
+                      let piece = String(word)
+                      let candidate = line.isEmpty ? piece : line + " " + piece
+                      if !line.isEmpty && !Self.fits(candidate,face,w,h) {
+                          output.append(line)
+                          line = ""
+                      }
+                      if Self.fits(piece,face,w,h) {
+                          line = line.isEmpty ? piece : line + " " + piece
+                      } else {
+                          for letter in piece {
+                              if !line.isEmpty && !Self.fits(line+String(letter),face,w,h) {
+                                  output.append(line)
+                                  line = ""
+                              }
+                              line.append(letter)
+                          }
+                      }
+                  }
+                  if !line.isEmpty { output.append(line) }
+                  pages = output.isEmpty ? ["…"] : output
+              }
+          }
+
+          struct ReadingView: View {
+              @Environment(\.widgetFamily) var family
+              @Environment(\.widgetRenderingMode) var mode
+              let entry: Page
+              private var small: Bool { family == .systemSmall }
+              private var large: Bool { family == .systemLarge }
+              private var code: Int { small ? 1 : (large ? 3 : 2) }
+              private var gold: Color { mode == .fullColor ? Color(red:0.94,green:0.77,blue:0.49) : Color.primary }
+              private var ivory: Color { mode == .fullColor ? Color(red:1,green:0.96,blue:0.87) : Color.primary }
+              private var art: UIImage {
+                  let file = family == .systemMedium ? "Angel.png" : "AngelCuadrado.png"
+                  return UIImage(named:file) ?? UIImage(named:"Angel.png") ?? UIImage()
+              }
+              var body: some View {
+                  GeometryReader { geo in
+                      let side: CGFloat = small ? 12 : (large ? 21 : 18)
+                      let top: CGFloat = small ? 10 : 14
+                      let bottom: CGFloat = small ? 5 : 8
+                      let bar: CGFloat = small ? 32 : 40
+                      let cap: CGFloat = small ? 22 : 0
+                      let width = max(50,geo.size.width * (small ? 0.62 : (large ? 0.59 : 0.67)) - side)
+                      let height = max(35,geo.size.height-top-bottom-bar-cap)
+                      let layout = PageLayout(text:entry.reading.text,w:width,h:height,small:small,large:large)
+                      let position = min(max(0,entry.part),layout.pages.count-1)
+                      let hasMore = position + 1 < layout.pages.count
+                      let next = hasMore ? code*10000 + position + 1 : 1
+                      VStack(alignment:.leading,spacing:0) {
+                          if small { reference.frame(height:cap) }
+                          Button(intent:Navigate(next)) {
+                              Text(layout.pages[position])
+                                  .font(.custom(layout.font.fontName,fixedSize:layout.font.pointSize))
+                                  .multilineTextAlignment(.leading)
+                                  .foregroundStyle(ivory)
+                                  .minimumScaleFactor(0.85)
+                                  .lineLimit(nil)
+                                  .frame(width:width,height:height,alignment:.leading)
+                                  .frame(maxWidth:.infinity,alignment:.leading)
+                                  .contentShape(Rectangle())
+                          }.accessibilityHint(Text(hasMore ? "Siguiente página" : "Versículo siguiente"))
+                          HStack(spacing:0) {
+                              if !small { reference }
+                              Button(intent:Navigate(-1)) {
+                                  Image(systemName:"chevron.left").frame(width:small ? 34 : 40,height:bar).contentShape(Rectangle())
+                              }.accessibilityLabel("Versículo anterior")
+                              if layout.pages.count > 1 {
+                                  Button(intent:Navigate(position > 0 ? code*10000+position-1 : next)) {
+                                      Text("\(position+1)/\(layout.pages.count)").monospacedDigit()
+                                          .font(.system(size:small ? 11 : 12,weight:.medium))
+                                          .frame(minWidth:34,maxWidth:small ? .infinity : 46,minHeight:bar).contentShape(Rectangle())
+                                  }.accessibilityLabel(Text(position > 0 ? "Página anterior" : "Página siguiente"))
+                              } else if small { Spacer(minLength:0) }
+                              Button(intent:Navigate(1)) {
+                                  Image(systemName:"chevron.right").frame(width:small ? 34 : 40,height:bar).contentShape(Rectangle())
+                              }.accessibilityLabel("Versículo siguiente")
+                          }.font(.system(size:small ? 14 : 16,weight:.medium)).foregroundStyle(gold).frame(height:bar)
+                      }.buttonStyle(.plain)
+                       .padding(.horizontal,side).padding(.top,top).padding(.bottom,bottom)
+                  }
+                  .containerBackground(for:.widget) {
+                      Color.black.overlay(alignment:.trailing) {
+                          Image(uiImage:art).resizable().scaledToFill()
+                      }.clipped().overlay {
+                          LinearGradient(colors:[.black.opacity(0.48),.black.opacity(0.30),.clear],startPoint:.leading,endPoint:.trailing)
+                      }.overlay {
+                          LinearGradient(colors:[.black.opacity(0.32),.clear,.clear,.black.opacity(0.6)],startPoint:.top,endPoint:.bottom)
+                      }
+                  }
+              }
+              private var reference: some View {
+                  Button(intent:Navigate(0)) {
+                      Text(entry.reading.title.replacingOccurrences(of:" (NTV)",with:" · NTV").uppercased())
+                          .font(.system(size:small ? 10 : 11,weight:.semibold)).tracking(small ? 0.2 : 0.8)
+                          .foregroundStyle(gold).lineLimit(1).minimumScaleFactor(0.68)
+                          .frame(maxWidth:.infinity,minHeight:small ? 22 : 38,alignment:.leading)
+                          .contentShape(Rectangle())
+                  }.accessibilityHint("Volver a la lectura de hoy")
+              }
+          }
+
+          @main
+          struct Lecturas: Widget {
+              var body: some WidgetConfiguration {
+                  StaticConfiguration(kind: "LecturasNTV", provider: Provider()) { page in
+                      ReadingView(entry: page)
+                  }
+                  .configurationDisplayName("Ángel NTV")
+                  .description("Recorre 31.063 referencias. Toca el texto para seguir leyendo y la cita para volver a hoy. Requiere internet.")
+                  .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+                  .contentMarginsDisabled()
+              }
+          }
+
+          import Foundation
+          enum Online {
+              static func parse(_ html: String) -> String? {
+                  guard html.range(of: #"\bNTV\b|Nueva Traducción Viviente"#,options:[.regularExpression,.caseInsensitive]) != nil,
+                        let range = html.range(of: #"(?is)<verse_export\b[^>]*>.*?</verse_export>"#, options:.regularExpression) else {return nil}
+                  var t = String(html[range])
+                  for pattern in [#"(?i)</p>|<br\s*/?>"#,#"(?is)<span[^>]*class=["']tn-ref["'][^>]*>.*?</span>"#,
+                                  #"(?is)<span[^>]*class=["'](?:tn|vn|sn|fn|xref)["'][^>]*>.*?</span>"#,
+                                  #"(?is)<(?:a|sup|h[1-6])\b[^>]*>.*?</(?:a|sup|h[1-6])>"#,
+                                  #"(?s)<[^>]+>"#] {
+                      t=t.replacingOccurrences(of:pattern,with:pattern.hasPrefix("(?i)</p>") ? " " : "",options:.regularExpression)
+                  }
+                  for (k,v) in ["&nbsp;":" ","&amp;":"&","&quot;":"\"","&#39;":"'","&ldquo;":"“","&rdquo;":"”","&mdash;":"—","&rsquo;":"’"] {
+                      t=t.replacingOccurrences(of:k,with:v)
+                  }
+                  t=t.split(whereSeparator: { $0.isWhitespace }).joined(separator:" ")
+                  return t.isEmpty || t.count>1500 ? nil : t
+              }
+              static func load(_ ref:String) async -> String? {
+                  var c=URLComponents(string:"https://api.nlt.to/api/passages")!
+                  c.queryItems=[URLQueryItem(name:"ref",value:ref),URLQueryItem(name:"version",value:"NTV")]
+                  guard let url=c.url else {return nil}
+                  var req=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
+                  req.setValue("text/html", forHTTPHeaderField:"Accept")
+                  guard let (data,response)=try? await URLSession.shared.data(for:req),
+                        (response as? HTTPURLResponse)?.statusCode==200,
+                        let html=String(data:data,encoding:.utf8) else {return nil}
+                  return parse(html)
+              }
+          }
+          END0
+          cat > Info.plist <<'END1'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>es</string>
+            <key>CFBundleDisplayName</key>
+            <string>⠀</string>
+            <key>CFBundleExecutable</key>
+            <string>$(EXECUTABLE_NAME)</string>
+            <key>CFBundleIdentifier</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>Lecturas</string>
+            <key>CFBundlePackageType</key>
+            <string>XPC!</string>
+            <key>CFBundleShortVersionString</key>
+            <string>8.2.2</string>
+            <key>CFBundleVersion</key>
+            <string>2966</string>
+            <key>NSExtension</key>
+            <dict>
+              <key>NSExtensionPointIdentifier</key>
+              <string>com.apple.widgetkit-extension</string>
+            </dict>
+          </dict>
+          </plist>
+          END1
+          cat > Lecturas.xcodeproj/project.pbxproj <<'END2'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>archiveVersion</key>
+            <string>1</string>
+            <key>classes</key>
+            <dict/>
+            <key>objectVersion</key>
+            <string>56</string>
+            <key>objects</key>
+            <dict>
+              <key>000000000000000000000001</key>
+              <dict>
+                <key>isa</key>
+                <string>PBXFileReference</string>
+                <key>lastKnownFileType</key>
+                <string>sourcecode.swift</string>
+                <key>path</key>
+                <string>Lecturas.swift</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000003</key>
+              <dict>
+                <key>isa</key>
+                <string>PBXFileReference</string>
+                <key>lastKnownFileType</key>
+                <string>text.plist.xml</string>
+                <key>path</key>
+                <string>Info.plist</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000004</key>
+              <dict>
+                <key>explicitFileType</key>
+                <string>wrapper.app-extension</string>
+                <key>isa</key>
+                <string>PBXFileReference</string>
+                <key>path</key>
+                <string>Lecturas.appex</string>
+                <key>sourceTree</key>
+                <string>BUILT_PRODUCTS_DIR</string>
+              </dict>
+              <key>000000000000000000000005</key>
+              <dict>
+                <key>children</key>
+                <array>
+                  <string>000000000000000000000004</string>
+                </array>
+                <key>isa</key>
+                <string>PBXGroup</string>
+                <key>name</key>
+                <string>Products</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000006</key>
+              <dict>
+                <key>children</key>
+                <array>
+                  <string>000000000000000000000001</string>
+                  <string>000000000000000000000003</string>
+                  <string>000000000000000000000005</string>
+                </array>
+                <key>isa</key>
+                <string>PBXGroup</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000007</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>APPLICATION_EXTENSION_API_ONLY</key>
+                  <string>YES</string>
+                  <key>CODE_SIGNING_ALLOWED</key>
+                  <string>NO</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>INFOPLIST_FILE</key>
+                  <string>Info.plist</string>
+                  <key>LD_RUNPATH_SEARCH_PATHS</key>
+                  <string>$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks</string>
+                  <key>PRODUCT_BUNDLE_IDENTIFIER</key>
+                  <string>com.olivetree.BR-Free.AngelNVI</string>
+                  <key>PRODUCT_NAME</key>
+                  <string>Lecturas</string>
+                  <key>SKIP_INSTALL</key>
+                  <string>YES</string>
+                  <key>SWIFT_VERSION</key>
+                  <string>5.0</string>
+                  <key>TARGETED_DEVICE_FAMILY</key>
+                  <string>1,2</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Debug</string>
+              </dict>
+              <key>000000000000000000000008</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>APPLICATION_EXTENSION_API_ONLY</key>
+                  <string>YES</string>
+                  <key>CODE_SIGNING_ALLOWED</key>
+                  <string>NO</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>INFOPLIST_FILE</key>
+                  <string>Info.plist</string>
+                  <key>LD_RUNPATH_SEARCH_PATHS</key>
+                  <string>$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks</string>
+                  <key>PRODUCT_BUNDLE_IDENTIFIER</key>
+                  <string>com.olivetree.BR-Free.AngelNVI</string>
+                  <key>PRODUCT_NAME</key>
+                  <string>Lecturas</string>
+                  <key>SKIP_INSTALL</key>
+                  <string>YES</string>
+                  <key>SWIFT_VERSION</key>
+                  <string>5.0</string>
+                  <key>TARGETED_DEVICE_FAMILY</key>
+                  <string>1,2</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Release</string>
+              </dict>
+              <key>000000000000000000000009</key>
+              <dict>
+                <key>buildConfigurations</key>
+                <array>
+                  <string>000000000000000000000007</string>
+                  <string>000000000000000000000008</string>
+                </array>
+                <key>defaultConfigurationIsVisible</key>
+                <integer>0</integer>
+                <key>defaultConfigurationName</key>
+                <string>Release</string>
+                <key>isa</key>
+                <string>XCConfigurationList</string>
+              </dict>
+              <key>00000000000000000000000A</key>
+              <dict>
+                <key>fileRef</key>
+                <string>000000000000000000000001</string>
+                <key>isa</key>
+                <string>PBXBuildFile</string>
+              </dict>
+              <key>00000000000000000000000B</key>
+              <dict>
+                <key>buildActionMask</key>
+                <integer>2147483647</integer>
+                <key>files</key>
+                <array>
+                  <string>00000000000000000000000A</string>
+                </array>
+                <key>isa</key>
+                <string>PBXSourcesBuildPhase</string>
+                <key>runOnlyForDeploymentPostprocessing</key>
+                <integer>0</integer>
+              </dict>
+              <key>00000000000000000000000C</key>
+              <dict>
+                <key>buildActionMask</key>
+                <integer>2147483647</integer>
+                <key>files</key>
+                <array/>
+                <key>isa</key>
+                <string>PBXFrameworksBuildPhase</string>
+                <key>runOnlyForDeploymentPostprocessing</key>
+                <integer>0</integer>
+              </dict>
+              <key>00000000000000000000000E</key>
+              <dict>
+                <key>buildActionMask</key>
+                <integer>2147483647</integer>
+                <key>files</key>
+                <array/>
+                <key>isa</key>
+                <string>PBXResourcesBuildPhase</string>
+                <key>runOnlyForDeploymentPostprocessing</key>
+                <integer>0</integer>
+              </dict>
+              <key>00000000000000000000000F</key>
+              <dict>
+                <key>buildConfigurationList</key>
+                <string>000000000000000000000009</string>
+                <key>buildPhases</key>
+                <array>
+                  <string>00000000000000000000000B</string>
+                  <string>00000000000000000000000C</string>
+                  <string>00000000000000000000000E</string>
+                </array>
+                <key>buildRules</key>
+                <array/>
+                <key>dependencies</key>
+                <array/>
+                <key>isa</key>
+                <string>PBXNativeTarget</string>
+                <key>name</key>
+                <string>Lecturas</string>
+                <key>productName</key>
+                <string>Lecturas</string>
+                <key>productReference</key>
+                <string>000000000000000000000004</string>
+                <key>productType</key>
+                <string>com.apple.product-type.app-extension</string>
+              </dict>
+              <key>000000000000000000000010</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>CLANG_ENABLE_MODULES</key>
+                  <string>YES</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>IPHONEOS_DEPLOYMENT_TARGET</key>
+                  <string>18.0</string>
+                  <key>SDKROOT</key>
+                  <string>iphoneos</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Debug</string>
+              </dict>
+              <key>000000000000000000000011</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>CLANG_ENABLE_MODULES</key>
+                  <string>YES</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>IPHONEOS_DEPLOYMENT_TARGET</key>
+                  <string>18.0</string>
+                  <key>SDKROOT</key>
+                  <string>iphoneos</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Release</string>
+              </dict>
+              <key>000000000000000000000012</key>
+              <dict>
+                <key>buildConfigurations</key>
+                <array>
+                  <string>000000000000000000000010</string>
+                  <string>000000000000000000000011</string>
+                </array>
+                <key>defaultConfigurationIsVisible</key>
+                <integer>0</integer>
+                <key>defaultConfigurationName</key>
+                <string>Release</string>
+                <key>isa</key>
+                <string>XCConfigurationList</string>
+              </dict>
+              <key>000000000000000000000013</key>
+              <dict>
+                <key>buildConfigurationList</key>
+                <string>000000000000000000000012</string>
+                <key>compatibilityVersion</key>
+                <string>Xcode 14.0</string>
+                <key>developmentRegion</key>
+                <string>es</string>
+                <key>isa</key>
+                <string>PBXProject</string>
+                <key>knownRegions</key>
+                <array>
+                  <string>es</string>
+                  <string>Base</string>
+                </array>
+                <key>mainGroup</key>
+                <string>000000000000000000000006</string>
+                <key>productRefGroup</key>
+                <string>000000000000000000000005</string>
+                <key>projectDirPath</key>
+                <string></string>
+                <key>projectRoot</key>
+                <string></string>
+                <key>targets</key>
+                <array>
+                  <string>00000000000000000000000F</string>
+                </array>
+              </dict>
+            </dict>
+            <key>rootObject</key>
+            <string>000000000000000000000013</string>
+          </dict>
+          </plist>
+          END2
+
+
+      - name: Verificar el índice completo
+        shell: bash
+        run: |
+          set -eu
+          echo 'import Foundation' > validar.swift
+          sed -n '/^struct Reading: /,/^struct Navigate: /p' Lecturas.swift | sed '$d' >> validar.swift
+          cat >> validar.swift <<'END'
+          let ix = Book.items
+          precondition(ix.count == 31063 && ix.chapters.count == 1189)
+          precondition(ix[0].url == "Genesis.1.1")
+          precondition(ix[28107].url == "Romans.8.31")
+          precondition(ix[ix.count-1].url == "Revelation.22.21")
+          precondition(Set(ix.indices.map { ($0 * 7919 + 28107) % ix.count }).count == ix.count)
+          print("Índice de 31.063 referencias verificado")
+          END
+          swift validar.swift
+      - name: Comprobar la respuesta NTV de Tyndale
+        shell: bash
+        run: |
+          set -eu
+          sed -n '/^enum Online {/,$p' Lecturas.swift > parte.txt
+          echo 'import Foundation' > comprobar.swift
+          cat parte.txt >> comprobar.swift
+          cat >> comprobar.swift <<'TEST'
+          @main struct Probe {
+              static func main() async {
+                  for ref in ["John.3.16","Psalms.23.1","2Corinthians.5.17"] {
+                      guard let str = await Online.load(ref), !str.isEmpty else {
+                          print("Error de consulta NTV para "+ref)
+                          exit(1)
+                      }
+                      print("NTV verificada para "+ref)
+                  }
+              }
+          }
+          TEST
+          swiftc -parse-as-library comprobar.swift -o comprobar
+          ./comprobar
+      - name: Compilar con Xcode para iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project Lecturas.xcodeproj -target Lecturas -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/out" OBJROOT="$RUNNER_TEMP/obj" SYMROOT="$RUNNER_TEMP/build" build
+          ext="$RUNNER_TEMP/out/Lecturas.appex"
+          test -x "$ext/Lecturas"
+          xcrun lipo "$ext/Lecturas" -verify_arch arm64
+          plutil -lint "$ext/Info.plist"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
+          (cd "$RUNNER_TEMP/out" && zip -qry "$GITHUB_WORKSPACE/AngelNTV_TresTamanos.zip" Lecturas.appex)
+          unzip -tq AngelNTV_TresTamanos.zip
+      - name: Guardar el resultado
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: AngelNTV_TresTamanos.zip
+          retention-days: 7
+          if-no-files-found: error
