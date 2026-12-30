@@ -1,51 +1,41 @@
 # Workflow de Codemagic que reutiliza tal cual el script de
-# .github/workflows/angel.yml (pasos "Preparar" y "Compilar"),
+# .github/workflows/ntv.yml (Angel NTV 31063 Tres Tamanos),
 # extrayendo sus bloques "run: |" en tiempo de compilacion.
 # Asi no hay dos copias del script que mantener.
 # Sin disparadores automaticos: se lanza a mano desde Codemagic.
 workflows:
   angel-ios:
-    name: Holy Bible - Angel (iOS)
+    name: Holy Bible - Angel NTV Tres Tamanos (iOS)
     max_build_duration: 20
     environment:
       vars:
         # Equivalente a la variable que el script espera de GitHub Actions.
-        # GITHUB_WORKSPACE se fija en el script a la raiz del repo clonado.
+        # GITHUB_WORKSPACE se fija en el script con $PWD (raiz del repo).
         RUNNER_TEMP: /tmp/codemagic-runner-temp
     scripts:
-      - name: Preparar y compilar el widget (script de angel.yml)
+      - name: Preparar y compilar el widget NTV (script de ntv.yml)
         script: |
           set -eu
           export GITHUB_WORKSPACE="$PWD"
           mkdir -p "$RUNNER_TEMP"
           python3 - <<'PYEOF'
-          lineas = open('.github/workflows/angel.yml', encoding='utf-8').read().splitlines()
+          lineas = open('.github/workflows/ntv.yml', encoding='utf-8').read().split('\n')
           salida = []
           i = 0
           while i < len(lineas):
               if lineas[i].strip() == 'run: |':
-                  sangria = len(lineas[i]) - len(lineas[i].lstrip()) + 2
+                  sangria = len(lineas[i]) - len(lineas[i].lstrip())
                   i += 1
-                  while i < len(lineas):
-                      linea = lineas[i]
-                      if linea.strip() == '':
-                          salida.append('')
-                          i += 1
-                          continue
-                      if len(linea) - len(linea.lstrip()) < sangria:
-                          break
-                      salida.append(linea[sangria:])
+                  bloque = []
+                  while i < len(lineas) and (lineas[i].strip() == '' or (len(lineas[i]) - len(lineas[i].lstrip())) > sangria):
+                      bloque.append(lineas[i][sangria+2:] if len(lineas[i]) > sangria+2 else '')
                       i += 1
-                  salida.append('')
-                  continue
-              i += 1
-          if not salida:
-              raise SystemExit('No se encontraron bloques run: en angel.yml')
-          with open('/tmp/angel-steps.sh', 'w', encoding='utf-8') as f:
-              f.write('\n'.join(salida) + '\n')
-          print('Lineas extraidas de angel.yml:', len(salida))
+                  salida.append('\n'.join(bloque))
+              else:
+                  i += 1
+          open('/tmp/compilar_widget.sh', 'w', encoding='utf-8').write('set -e\n' + '\n'.join(salida) + '\n')
+          print('Bloques run extraidos de ntv.yml:', len(salida))
           PYEOF
-          bash /tmp/angel-steps.sh
-          ls -lh "$GITHUB_WORKSPACE/AngelWidget.zip"
+          bash /tmp/compilar_widget.sh
     artifacts:
-      - AngelWidget.zip
+      - AngelNTV_TresTamanos.zip
