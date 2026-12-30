@@ -4,8 +4,8 @@
 # Correccion necesaria (diagnosticada 2026-12-30): la API NTV de
 # api.nlt.to devuelve vacio con nombres de libro en ingles
 # (John.3.16) y texto con nombres en espanol (Juan.3.16), asi que
-# al extraer se sustituyen las referencias de prueba y se usa el
-# nombre en espanol (parts[1]) tambien para la consulta NTV.
+# al extraer se sustituyen las referencias de prueba/validacion y
+# se usa el nombre en espanol (parts[1]) para la consulta NTV.
 # ntv.yml no se modifica; la version sigue siendo NTV.
 # Sin disparadores automaticos: se lanza a mano desde Codemagic.
 workflows:
@@ -41,13 +41,16 @@ workflows:
               ('John.3.16', 'Juan.3.16'),
               ('Psalms.23.1', 'Salmos.23.1'),
               ('2Corinthians.5.17', '2 Corintios.5.17'),
+              ('Genesis.1.1', 'Génesis.1.1'),
+              ('Romans.8.31', 'Romanos.8.31'),
+              ('Revelation.22.21', 'Apocalipsis.22.21'),
               ('api: "\\(parts[0])', 'api: "\\(parts[1])'),
           ]
           for antes, despues in correcciones:
               if antes not in texto:
-                  print('DIAGNOSTICO lineas con John/parts:')
+                  print('DIAGNOSTICO lineas relevantes:')
                   for linea in texto.split('\n'):
-                      if 'John' in linea or 'parts[0]' in linea or 'Corinthians' in linea:
+                      if 'John' in linea or 'parts[0]' in linea or 'Corinthians' in linea or 'Genesis' in linea:
                           print(repr(linea))
                   raise SystemExit('Correccion NTV no encontrada: ' + antes)
               texto = texto.replace(antes, despues)
