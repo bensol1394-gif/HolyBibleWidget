@@ -40,14 +40,14 @@ workflows:
           correcciones = [
               ('John.3.16', 'Juan.3.16'),
               ('Psalms.23.1', 'Salmos.23.1'),
-              ('2 Corinthians.5.17', '2 Corintios.5.17'),
+              ('2Corinthians.5.17', '2 Corintios.5.17'),
               ('api: "\\(parts[0])', 'api: "\\(parts[1])'),
           ]
           for antes, despues in correcciones:
               if antes not in texto:
                   print('DIAGNOSTICO lineas con John/parts:')
                   for linea in texto.split('\n'):
-                      if 'John' in linea or 'parts[0]' in linea:
+                      if 'John' in linea or 'parts[0]' in linea or 'Corinthians' in linea:
                           print(repr(linea))
                   raise SystemExit('Correccion NTV no encontrada: ' + antes)
               texto = texto.replace(antes, despues)
