@@ -1,0 +1,500 @@
+name: Holy Bible - Angel
+on:
+  push:
+    paths:
+      - '.github/workflows/angel.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  compilar:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Preparar el widget sin datos personales
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p Lecturas.xcodeproj
+          cat > Lecturas.swift <<'END0'
+          import AppIntents
+          import UIKit
+          import Foundation
+          import SwiftUI
+          import WidgetKit
+
+          struct Reading: Decodable, Sendable {
+              let day, title, text, url: String
+          }
+
+          enum Book {
+              static let items: [Reading] = {
+                  guard let file = Bundle.main.url(forResource: "lecturas", withExtension: "json"),
+                        let data = try? Data(contentsOf: file),
+                        let entries = try? JSONDecoder().decode([Reading].self, from: data),
+                        entries.count == 366 else {
+                      return [Reading(day: "", title: "Lecturas", text: "Falta el archivo de lecturas.", url: "")]
+                  }
+                  return entries
+              }()
+              static var calendar: Calendar {
+                  var c = Calendar(identifier: .gregorian)
+                  c.timeZone = .autoupdatingCurrent
+                  return c
+              }
+              static func position(_ now: Date) -> (Int, Int) {
+                  let c = calendar
+                  let key = "\(c.component(.month, from: now)).\(c.component(.day, from: now))"
+                  let today = items.firstIndex { $0.day == key } ?? 0
+                  let start = Int(c.startOfDay(for: now).timeIntervalSince1970)
+                  let saved = UserDefaults.standard.dictionary(forKey: "readingPosition") as? [String:Int]
+                  let index = saved?["day"] == start ? saved?["index"] ?? today : today
+                  return (today, items.indices.contains(index) ? index : today)
+              }
+              static func move(_ step: Int) {
+                  let now = Date()
+                  let (today, index) = position(now)
+                  let newIndex = step == 0 ? today : (index + step + items.count) % items.count
+                  let day = Int(calendar.startOfDay(for: now).timeIntervalSince1970)
+                  UserDefaults.standard.set(["day": day, "index": newIndex], forKey: "readingPosition")
+              }
+          }
+
+          struct Navigate: AppIntent {
+              static var title: LocalizedStringResource = "Cambiar lectura"
+              static var isDiscoverable: Bool { false }
+              static var openAppWhenRun: Bool { false }
+              @Parameter(title: "Paso") var step: Int
+              init() { self.step = 0 }
+              init(_ value: Int) { self.step = value }
+              func perform() async throws -> some IntentResult {
+                  Book.move(step)
+                  WidgetCenter.shared.reloadTimelines(ofKind: "LecturasNVI")
+                  return .result()
+              }
+          }
+
+          struct Page: TimelineEntry {
+              let date: Date
+              let reading: Reading
+          }
+          struct Provider: TimelineProvider {
+              func placeholder(in context: Context) -> Page { Page(date: Date(), reading: Book.items[0]) }
+              func page(_ now: Date) -> Page { Page(date: now, reading: Book.items[Book.position(now).1]) }
+              func getSnapshot(in context: Context, completion: @escaping (Page) -> Void) { completion(page(Date())) }
+              func getTimeline(in context: Context, completion: @escaping (Timeline<Page>) -> Void) {
+                  let now = Date()
+                  let next = Book.calendar.dateInterval(of: .day, for: now)?.end ?? now.addingTimeInterval(3600)
+                  completion(Timeline(entries: [page(now), page(next)], policy: .atEnd))
+              }
+          }
+
+          struct ReadingView: View {
+              @Environment(\.widgetFamily) var family
+              let entry: Page
+              @Environment(\.widgetRenderingMode) var mode
+              var body: some View {
+                  let large = family == .systemLarge
+                  let long = entry.reading.text.count > (large ? 210 : 105)
+                  let gold = Color(red: 0.94, green: 0.77, blue: 0.49)
+                  let ivory = Color(red: 1, green: 0.96, blue: 0.87)
+                  let full = mode == .fullColor
+                  GeometryReader { geo in
+                      VStack(alignment: .leading, spacing: 0) {
+                          Button(intent: Navigate(1)) {
+                              Text(entry.reading.text)
+                                  .font(.system(size: large ? 23 : (long ? 16 : 20), weight: .medium, design: .serif))
+                                  .foregroundStyle(full ? ivory : Color.primary)
+                                  .multilineTextAlignment(.leading)
+                                  .minimumScaleFactor(0.7)
+                                  .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                  .padding(.trailing, long ? 0 : geo.size.width * 0.30)
+                                  .contentShape(Rectangle())
+                          }.accessibilityHint("Avanza a la siguiente lectura")
+                          HStack(spacing: 0) {
+                              Button(intent: Navigate(0)) {
+                                  HStack(spacing: 8) {
+                                      Rectangle().frame(width: 20, height: 1)
+                                      Text(entry.reading.title.replacingOccurrences(of: " (NVI)", with: " · NVI").uppercased())
+                                          .font(.system(size: 11, weight: .semibold)).tracking(1)
+                                          .lineLimit(1).minimumScaleFactor(0.65)
+                                  }.frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(Rectangle())
+                              }.accessibilityHint("Vuelve a la lectura de hoy")
+                              Button(intent: Navigate(-1)) {
+                                  Image(systemName: "chevron.left").frame(width: 42, height: 40).contentShape(Rectangle())
+                              }.accessibilityLabel("Lectura anterior")
+                              Button(intent: Navigate(1)) {
+                                  Image(systemName: "chevron.right").frame(width: 42, height: 40).contentShape(Rectangle())
+                              }.accessibilityLabel("Lectura siguiente")
+                          }.foregroundStyle(full ? gold : Color.primary)
+                      }.buttonStyle(.plain)
+                  }
+                  .containerBackground(for: .widget) {
+                      Color.black.overlay {
+                          Image(uiImage: UIImage(named: "Angel.png") ?? UIImage()).resizable().scaledToFill()
+                      }.clipped().overlay {
+                          LinearGradient(colors: [.black.opacity(0.35), .black.opacity(long || large ? 0.70 : 0.08)], startPoint: .leading, endPoint: .trailing)
+                      }
+                  }
+              }
+          }
+
+          @main
+          struct Lecturas: Widget {
+              var body: some WidgetConfiguration {
+                  StaticConfiguration(kind: "LecturasNVI", provider: Provider()) { page in
+                      ReadingView(entry: page)
+                  }
+                  .configurationDisplayName("Ángel NVI")
+                  .description("Toca el texto para avanzar, las flechas para navegar o la cita para volver a hoy.")
+                  .supportedFamilies([.systemMedium, .systemLarge])
+              }
+          }
+          END0
+          cat > Info.plist <<'END1'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Lecturas</string>
+            <key>CFBundleDisplayName</key>
+            <string>Ángel NVI</string>
+            <key>CFBundleIdentifier</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleExecutable</key>
+            <string>$(EXECUTABLE_NAME)</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundlePackageType</key>
+            <string>XPC!</string>
+            <key>CFBundleVersion</key>
+            <string>2974</string>
+            <key>CFBundleShortVersionString</key>
+            <string>8.2.3</string>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>es</string>
+            <key>NSExtension</key>
+            <dict>
+              <key>NSExtensionPointIdentifier</key>
+              <string>com.apple.widgetkit-extension</string>
+            </dict>
+          </dict>
+          </plist>
+          END1
+          cat > Lecturas.xcodeproj/project.pbxproj <<'END2'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>archiveVersion</key>
+            <string>1</string>
+            <key>classes</key>
+            <dict/>
+            <key>objectVersion</key>
+            <string>56</string>
+            <key>objects</key>
+            <dict>
+              <key>000000000000000000000001</key>
+              <dict>
+                <key>isa</key>
+                <string>PBXFileReference</string>
+                <key>lastKnownFileType</key>
+                <string>sourcecode.swift</string>
+                <key>path</key>
+                <string>Lecturas.swift</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000003</key>
+              <dict>
+                <key>isa</key>
+                <string>PBXFileReference</string>
+                <key>lastKnownFileType</key>
+                <string>text.plist.xml</string>
+                <key>path</key>
+                <string>Info.plist</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000004</key>
+              <dict>
+                <key>explicitFileType</key>
+                <string>wrapper.app-extension</string>
+                <key>isa</key>
+                <string>PBXFileReference</string>
+                <key>path</key>
+                <string>Lecturas.appex</string>
+                <key>sourceTree</key>
+                <string>BUILT_PRODUCTS_DIR</string>
+              </dict>
+              <key>000000000000000000000005</key>
+              <dict>
+                <key>children</key>
+                <array>
+                  <string>000000000000000000000004</string>
+                </array>
+                <key>isa</key>
+                <string>PBXGroup</string>
+                <key>name</key>
+                <string>Products</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000006</key>
+              <dict>
+                <key>children</key>
+                <array>
+                  <string>000000000000000000000001</string>
+                  <string>000000000000000000000003</string>
+                  <string>000000000000000000000005</string>
+                </array>
+                <key>isa</key>
+                <string>PBXGroup</string>
+                <key>sourceTree</key>
+                <string>&lt;group&gt;</string>
+              </dict>
+              <key>000000000000000000000007</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>APPLICATION_EXTENSION_API_ONLY</key>
+                  <string>YES</string>
+                  <key>CODE_SIGNING_ALLOWED</key>
+                  <string>NO</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>INFOPLIST_FILE</key>
+                  <string>Info.plist</string>
+                  <key>LD_RUNPATH_SEARCH_PATHS</key>
+                  <string>$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks</string>
+                  <key>PRODUCT_BUNDLE_IDENTIFIER</key>
+                  <string>com.olivetree.BR-Free.AngelNVI</string>
+                  <key>PRODUCT_NAME</key>
+                  <string>Lecturas</string>
+                  <key>SKIP_INSTALL</key>
+                  <string>YES</string>
+                  <key>SWIFT_VERSION</key>
+                  <string>5.0</string>
+                  <key>TARGETED_DEVICE_FAMILY</key>
+                  <string>1,2</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Debug</string>
+              </dict>
+              <key>000000000000000000000008</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>APPLICATION_EXTENSION_API_ONLY</key>
+                  <string>YES</string>
+                  <key>CODE_SIGNING_ALLOWED</key>
+                  <string>NO</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>INFOPLIST_FILE</key>
+                  <string>Info.plist</string>
+                  <key>LD_RUNPATH_SEARCH_PATHS</key>
+                  <string>$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks</string>
+                  <key>PRODUCT_BUNDLE_IDENTIFIER</key>
+                  <string>com.olivetree.BR-Free.AngelNVI</string>
+                  <key>PRODUCT_NAME</key>
+                  <string>Lecturas</string>
+                  <key>SKIP_INSTALL</key>
+                  <string>YES</string>
+                  <key>SWIFT_VERSION</key>
+                  <string>5.0</string>
+                  <key>TARGETED_DEVICE_FAMILY</key>
+                  <string>1,2</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Release</string>
+              </dict>
+              <key>000000000000000000000009</key>
+              <dict>
+                <key>buildConfigurations</key>
+                <array>
+                  <string>000000000000000000000007</string>
+                  <string>000000000000000000000008</string>
+                </array>
+                <key>defaultConfigurationIsVisible</key>
+                <integer>0</integer>
+                <key>defaultConfigurationName</key>
+                <string>Release</string>
+                <key>isa</key>
+                <string>XCConfigurationList</string>
+              </dict>
+              <key>00000000000000000000000A</key>
+              <dict>
+                <key>fileRef</key>
+                <string>000000000000000000000001</string>
+                <key>isa</key>
+                <string>PBXBuildFile</string>
+              </dict>
+              <key>00000000000000000000000B</key>
+              <dict>
+                <key>buildActionMask</key>
+                <integer>2147483647</integer>
+                <key>files</key>
+                <array>
+                  <string>00000000000000000000000A</string>
+                </array>
+                <key>isa</key>
+                <string>PBXSourcesBuildPhase</string>
+                <key>runOnlyForDeploymentPostprocessing</key>
+                <integer>0</integer>
+              </dict>
+              <key>00000000000000000000000C</key>
+              <dict>
+                <key>buildActionMask</key>
+                <integer>2147483647</integer>
+                <key>files</key>
+                <array/>
+                <key>isa</key>
+                <string>PBXFrameworksBuildPhase</string>
+                <key>runOnlyForDeploymentPostprocessing</key>
+                <integer>0</integer>
+              </dict>
+              <key>00000000000000000000000E</key>
+              <dict>
+                <key>buildActionMask</key>
+                <integer>2147483647</integer>
+                <key>files</key>
+                <array/>
+                <key>isa</key>
+                <string>PBXResourcesBuildPhase</string>
+                <key>runOnlyForDeploymentPostprocessing</key>
+                <integer>0</integer>
+              </dict>
+              <key>00000000000000000000000F</key>
+              <dict>
+                <key>buildConfigurationList</key>
+                <string>000000000000000000000009</string>
+                <key>buildPhases</key>
+                <array>
+                  <string>00000000000000000000000B</string>
+                  <string>00000000000000000000000C</string>
+                  <string>00000000000000000000000E</string>
+                </array>
+                <key>buildRules</key>
+                <array/>
+                <key>dependencies</key>
+                <array/>
+                <key>isa</key>
+                <string>PBXNativeTarget</string>
+                <key>name</key>
+                <string>Lecturas</string>
+                <key>productName</key>
+                <string>Lecturas</string>
+                <key>productReference</key>
+                <string>000000000000000000000004</string>
+                <key>productType</key>
+                <string>com.apple.product-type.app-extension</string>
+              </dict>
+              <key>000000000000000000000010</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>CLANG_ENABLE_MODULES</key>
+                  <string>YES</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>IPHONEOS_DEPLOYMENT_TARGET</key>
+                  <string>18.0</string>
+                  <key>SDKROOT</key>
+                  <string>iphoneos</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Debug</string>
+              </dict>
+              <key>000000000000000000000011</key>
+              <dict>
+                <key>buildSettings</key>
+                <dict>
+                  <key>CLANG_ENABLE_MODULES</key>
+                  <string>YES</string>
+                  <key>ENABLE_USER_SCRIPT_SANDBOXING</key>
+                  <string>YES</string>
+                  <key>IPHONEOS_DEPLOYMENT_TARGET</key>
+                  <string>18.0</string>
+                  <key>SDKROOT</key>
+                  <string>iphoneos</string>
+                </dict>
+                <key>isa</key>
+                <string>XCBuildConfiguration</string>
+                <key>name</key>
+                <string>Release</string>
+              </dict>
+              <key>000000000000000000000012</key>
+              <dict>
+                <key>buildConfigurations</key>
+                <array>
+                  <string>000000000000000000000010</string>
+                  <string>000000000000000000000011</string>
+                </array>
+                <key>defaultConfigurationIsVisible</key>
+                <integer>0</integer>
+                <key>defaultConfigurationName</key>
+                <string>Release</string>
+                <key>isa</key>
+                <string>XCConfigurationList</string>
+              </dict>
+              <key>000000000000000000000013</key>
+              <dict>
+                <key>buildConfigurationList</key>
+                <string>000000000000000000000012</string>
+                <key>compatibilityVersion</key>
+                <string>Xcode 14.0</string>
+                <key>developmentRegion</key>
+                <string>es</string>
+                <key>isa</key>
+                <string>PBXProject</string>
+                <key>knownRegions</key>
+                <array>
+                  <string>es</string>
+                  <string>Base</string>
+                </array>
+                <key>mainGroup</key>
+                <string>000000000000000000000006</string>
+                <key>productRefGroup</key>
+                <string>000000000000000000000005</string>
+                <key>projectDirPath</key>
+                <string></string>
+                <key>projectRoot</key>
+                <string></string>
+                <key>targets</key>
+                <array>
+                  <string>00000000000000000000000F</string>
+                </array>
+              </dict>
+            </dict>
+            <key>rootObject</key>
+            <string>000000000000000000000013</string>
+          </dict>
+          </plist>
+          END2
+      - name: Compilar con Xcode para iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project Lecturas.xcodeproj -target Lecturas -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/out" OBJROOT="$RUNNER_TEMP/obj" SYMROOT="$RUNNER_TEMP/build" build
+          ext="$RUNNER_TEMP/out/Lecturas.appex"
+          test -x "$ext/Lecturas"
+          xcrun lipo "$ext/Lecturas" -verify_arch arm64
+          plutil -lint "$ext/Info.plist"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
+          (cd "$RUNNER_TEMP/out" && zip -qry "$GITHUB_WORKSPACE/AngelWidget.zip" Lecturas.appex)
+          unzip -tq AngelWidget.zip
+      - name: Guardar el resultado
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: AngelWidget.zip
+          retention-days: 7
+          if-no-files-found: error
